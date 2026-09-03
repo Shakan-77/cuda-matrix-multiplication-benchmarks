@@ -1,0 +1,14 @@
+# CUDA and native build outputs
+*.exe
+*.obj
+*.pdb
+*.lib
+*.exp
+
+# Nsight Compute generated reports
+*.ncu-rep
+
+# Local editor and OS files
+.vscode/
+.DS_Store
+Thumbs.db
