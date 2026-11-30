@@ -12,3 +12,12 @@
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Generated or local-only files
+report/overleaf_upload.zip
+poster/poster_preview.png
+bottleneck_analysis/results/*/ncu_log.txt
+bottleneck_analysis/bottleneck_sweep
+view_profiles.bat
+__pycache__/
+*.pyc

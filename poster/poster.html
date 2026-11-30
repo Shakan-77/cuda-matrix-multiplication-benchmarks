@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BTP Poster</title>
+<!--
+  BTP poster, 42 in x 21 in landscape.
+  Render the PDF:
+    "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --headless --no-pdf-header-footer
+        --print-to-pdf="poster.pdf" "file:///D:/BTP/CUDA%20programs/poster/poster.html"
+  (or open in Chrome/Edge > Print > Save as PDF, margins: none, background graphics: on)
+  Charts are regenerated with:  python make_figures.py
+-->
+<style>
+  @page { size: 42in 21in; margin: 0; }
+  :root {
+    --ink: #1b1b1a; --ink2: #4a4944; --muted: #77756f;
+    --paper: #ffffff; --panel: #f5f4f0; --rule: #dedcd5;
+    --brand: #12345e; --brand2: #1e4f8a;
+    --blue: #2a78d6; --orange: #eb6834; --aqua: #1baf7a;
+    --blue-bg: #e8f1fc; --orange-bg: #fdeee6;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 42in; height: 21in; background: var(--paper); }
+  body {
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    color: var(--ink); font-size: 20pt; line-height: 1.3;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    display: flex; flex-direction: column;
+  }
+
+  /* ------------------------------------------------------------ header */
+  header {
+    background: var(--brand); color: #fff; padding: 0.3in 0.6in 0.28in;
+    display: grid; grid-template-columns: 1fr auto auto; column-gap: 0.45in; align-items: center;
+  }
+  header .logo { background: #fff; border-radius: 0.16in; padding: 0.1in 0.14in; display: flex;
+                 align-items: center; justify-content: center; }
+  header .logo img { height: 2.25in; width: auto; display: block; }
+  header h1 { font-size: 64pt; line-height: 1.06; font-weight: 700; letter-spacing: -0.5pt; }
+  header .sub { font-size: 26pt; color: #cfdcef; margin-top: 0.1in; font-weight: 400; }
+  header .who { text-align: right; font-size: 25pt; line-height: 1.38; border-left: 3pt solid #4f7cb8;
+                padding-left: 0.5in; }
+  header .who .name { font-size: 34pt; font-weight: 700; }
+  header .who .lbl { color: #cfdcef; }
+
+  /* ------------------------------------------------------------ body grid */
+  main {
+    flex: 1; min-height: 0; padding: 0.28in 0.4in 0.28in;
+    display: grid; column-gap: 0.28in;
+    grid-template-columns: 5.7fr 6.3fr 16.4fr 6.6fr 5.4fr;
+  }
+  .col { display: flex; flex-direction: column; gap: 0.18in; min-height: 0; overflow: hidden; }
+  section { background: var(--panel); border-radius: 0.12in; padding: 0.18in 0.24in 0.2in; }
+  section.grow { flex: 1; }
+  h2 {
+    font-size: 30pt; line-height: 1.1; color: var(--brand); font-weight: 700;
+    display: flex; align-items: center; gap: 0.14in; margin-bottom: 0.11in;
+    padding-bottom: 0.07in; border-bottom: 2.5pt solid var(--brand);
+  }
+  h2 .n { background: var(--brand); color: #fff; border-radius: 50%; width: 0.5in; height: 0.5in;
+          flex: none; display: grid; place-items: center; font-size: 24pt; }
+  h3 { font-size: 22.5pt; color: var(--brand2); margin: 0.12in 0 0.05in; line-height: 1.2; }
+  p + p { margin-top: 0.07in; }
+  ul, ol { padding-left: 0.3in; }
+  li { margin: 0.035in 0; }
+  li::marker { color: var(--brand2); }
+  b, strong { font-weight: 700; }
+  code { font-family: Consolas, "Cascadia Mono", monospace; font-size: 0.88em; }
+  .small { font-size: 18pt; line-height: 1.28; }
+  .muted { color: var(--muted); }
+
+  .question {
+    background: #fff; border-left: 6pt solid var(--orange); padding: 0.13in 0.18in;
+    font-size: 22pt; line-height: 1.28; margin: 0.13in 0; font-weight: 600;
+  }
+  .spec { width: 100%; border-collapse: collapse; font-size: 17.5pt; margin-top: 0.04in; }
+  .spec td { padding: 0.03in 0; vertical-align: top; border-bottom: 1pt solid var(--rule); }
+  .spec td:first-child { color: var(--ink2); padding-right: 0.12in; white-space: nowrap; }
+
+  /* kernel ladder */
+  .ladder { display: flex; flex-direction: column; align-items: stretch; margin-top: 0.05in; }
+  .k { border-radius: 0.08in; padding: 0.07in 0.14in; font-size: 17.5pt; line-height: 1.24;
+       border: 2pt solid var(--blue); background: var(--blue-bg); }
+  .k b { font-size: 18.5pt; }
+  .k.tc { border-color: var(--orange); background: var(--orange-bg); }
+  .k.new { border-width: 3.5pt; }
+  .arrow { text-align: center; font-size: 15.5pt; color: var(--ink2); line-height: 1.12; padding: 0.015in 0; }
+  .arrow::before { content: "\2193  "; font-size: 18pt; color: var(--brand2); }
+
+  /* simulator pipeline */
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.05in 0.06in; margin-top: 0.05in;
+          font-size: 17pt; line-height: 1.2; }
+  .flow span.s { background: #fff; border: 1.5pt solid var(--rule); border-radius: 0.07in; padding: 0.04in 0.1in; }
+  .flow span.s b { color: var(--brand2); }
+  .flow span.a { color: var(--brand2); font-weight: 700; }
+
+  /* results */
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.15in; margin-bottom: 0.12in; }
+  .tile { background: #fff; border-radius: 0.1in; padding: 0.08in 0.16in 0.1in; border-top: 6pt solid var(--blue); }
+  .tile.tc { border-top-color: var(--orange); }
+  .tile .v { font-size: 46pt; font-weight: 700; line-height: 1.05; color: var(--ink); }
+  .tile .d { font-size: 16.5pt; line-height: 1.24; color: var(--ink2); }
+  .row3 { display: grid; grid-template-columns: 5.2fr 4.8fr 5.0fr; gap: 0.16in; margin-bottom: 0.12in; }
+  figure { background: #fff; border-radius: 0.1in; padding: 0.07in 0.12in 0.05in; }
+  figure img { width: 100%; display: block; }
+  figcaption { font-size: 16.5pt; line-height: 1.24; color: var(--ink2); margin-bottom: 0.03in; }
+  figcaption b { color: var(--ink); }
+  .formula { background: #fff; border-radius: 0.1in; padding: 0.1in 0.16in; font-size: 15.5pt; line-height: 1.3; }
+  .formula h4 { font-size: 17.5pt; color: var(--brand2); margin-bottom: 0.05in; }
+  .formula .eq { font-family: "Cambria Math", Cambria, Georgia, serif; font-size: 18.5pt; margin: 0.03in 0 0.03in 0.08in; }
+  .formula .eq i { font-style: italic; }
+  .formula code { font-size: 13pt; color: var(--brand2); word-break: break-all; }
+  .formula p { margin: 0.04in 0; }
+  .row5 { margin-top: 0.1in; }
+  .row5 .obs { font-size: 18.5pt; line-height: 1.28; }
+  .tile .d { font-size: 17pt; }
+  .col:nth-child(1) section { font-size: 21pt; }
+  .col:nth-child(4) .finding { font-size: 19.5pt; }
+  .col:nth-child(4) table.gaps { font-size: 18.5pt; }
+  .col:nth-child(4) table.gaps td { padding: 0.07in 0.09in; }
+  .col:nth-child(4) .explain div { font-size: 18.5pt; line-height: 1.3; }
+  .col:nth-child(5) ol.plan li { font-size: 19.5pt; }
+  .col:nth-child(5) ol.refs { font-size: 16pt; }
+  .col:nth-child(5) .qr img { width: 2.45in; height: 2.45in; }
+  .col:nth-child(5) .qr div { font-size: 16pt; }
+  .row5 .obs { columns: 2; column-gap: 0.34in; }
+  .row5 .obs li { break-inside: avoid; }
+  .col:nth-child(2) .formula { margin-top: 0.06in; font-size: 16pt; }
+  .col:nth-child(2) .formula .eq { font-size: 18pt; }
+  table.bn { width: 100%; border-collapse: collapse; font-size: 16pt; line-height: 1.22; background: #fff; }
+  table.bn th { text-align: left; background: var(--brand); color: #fff; padding: 0.05in 0.09in; font-weight: 600; }
+  table.bn td { padding: 0.045in 0.09in; border-bottom: 1pt solid var(--rule); vertical-align: top; }
+  table.bn td:first-child { color: var(--ink2); }
+  table.bn td.tc { font-weight: 600; }
+  .obs { font-size: 17.5pt; line-height: 1.27; padding-left: 0.28in; }
+  .obs li { margin: 0 0 0.06in; }
+
+  /* gap table */
+  .finding { background: #fff; border-left: 6pt solid var(--brand2); padding: 0.09in 0.14in;
+             font-size: 18pt; line-height: 1.28; margin-bottom: 0.11in; }
+  table.gaps { width: 100%; border-collapse: collapse; font-size: 16.5pt; line-height: 1.22; background: #fff; }
+  table.gaps th { text-align: left; background: var(--brand); color: #fff; padding: 0.05in 0.09in; font-weight: 600; }
+  table.gaps td { padding: 0.05in 0.09in; border-bottom: 1pt solid var(--rule); vertical-align: top; }
+  table.gaps td:first-child { font-weight: 600; }
+  .st { white-space: nowrap; }
+  .st.no::before { content: "\2717  "; font-weight: 700; }
+  .st.part::before { content: "\25D0  "; }
+  .explain { margin-top: 0.1in; display: flex; flex-direction: column; gap: 0.09in; }
+  .explain div { background: #fff; border-radius: 0.08in; padding: 0.08in 0.13in; font-size: 17pt; line-height: 1.27; }
+  .explain b { color: var(--brand2); }
+
+  /* plan + refs */
+  ol.plan { padding-left: 0.34in; }
+  ol.plan li { margin-bottom: 0.08in; font-size: 18.5pt; line-height: 1.27; }
+  ol.refs { padding-left: 0.4in; font-size: 14.5pt; line-height: 1.24; }
+  ol.refs li { margin-bottom: 0.035in; }
+  .qr { display: flex; gap: 0.16in; align-items: center; margin-top: 0.1in; }
+  .qr img { width: 2.0in; height: 2.0in; flex: none; background: #fff; }
+  .qr div { font-size: 15pt; line-height: 1.28; word-break: break-all; }
+  .qr div b { font-size: 18pt; word-break: normal; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Characterising Tensor Cores vs. CUDA Cores<br>in Modern NVIDIA GPUs</h1>
+    <div class="sub">GEMM kernels, bottleneck analysis with Nsight Compute on Ada Lovelace, and a gap analysis of the Accel-Sim 2.0 simulator for Blackwell</div>
+  </div>
+  <div class="who">
+    <div class="name"><span id="student">Manimeli Shashikanth</span> &nbsp;|&nbsp; <span id="roll">23CS01037</span></div>
+    <div>Department of Computer Science and Engineering, SECS</div>
+    <div>Indian Institute of Technology Bhubaneswar</div>
+    <div><span class="lbl">Supervisor:</span> <b>Dr. Devashree Tripathy</b></div>
+  </div>
+  <div class="logo"><img src="figures/iitbbs_logo.png" alt="IIT Bhubaneswar logo"></div>
+</header>
+
+<main>
+  <!-- ===================================================== column 1 -->
+  <div class="col">
+    <section class="grow">
+      <h2><span class="n">1</span>Motivation &amp; Problem Statement</h2>
+      <p>Dense matrix multiplication (GEMM, <i>C = A&middot;B</i>) is the core of deep learning
+         (attention, MLP layers, convolutions) and of many HPC codes.</p>
+      <p>Since Volta (2017), NVIDIA GPUs add <b>Tensor Cores</b>: units that execute a whole small matrix
+         multiply-accumulate in one warp instruction, at many times the throughput of CUDA cores.</p>
+      <p>The peak is conditional: reduced precision, fixed tile shapes, and a memory system that must keep
+         the units fed. Architects study such trade-offs with <b>cycle-level simulators</b>, which must keep
+         up with each new GPU generation.</p>
+      <div class="question">How much faster are Tensor Cores than CUDA cores in practice, what limits each,
+        and can today's GPU simulators model the newest (Blackwell) Tensor Core hardware?</div>
+      <h3>Objectives</h3>
+      <ul>
+        <li>GEMM kernels on CUDA cores and Tensor Cores, from naive to optimised</li>
+        <li>Find each kernel's bottleneck with Nsight Compute, over 30 matrix shapes</li>
+        <li>Quantify the Tensor Core speed-up; compare with cuBLAS</li>
+        <li>Find the Blackwell features Accel-Sim 2.0 does not yet model</li>
+      </ul>
+      <h3>Platform</h3>
+      <table class="spec">
+        <tr><td>GPU</td><td>RTX 4050 Laptop, Ada (<code>sm_89</code>)</td></tr>
+        <tr><td>Units</td><td>20 SMs, 2560 CUDA cores, 80 Tensor Cores</td></tr>
+        <tr><td>Memory</td><td>24 MB L2, 6 GB GDDR6, 192 GB/s</td></tr>
+        <tr><td>Peaks</td><td>FP32 10.9, Tensor Core 21.8 TFLOP/s</td></tr>
+        <tr><td>Tools</td><td>CUDA 13.3, Nsight Compute, cuBLAS</td></tr>
+      </table>
+    </section>
+  </div>
+
+  <!-- ===================================================== column 2 -->
+  <div class="col">
+    <section class="grow">
+      <h2><span class="n">2</span>Method</h2>
+      <h3 style="margin-top:0">A. GEMM kernel ladder</h3>
+      <div class="ladder">
+        <div class="k"><b>Naive, uncoalesced</b> (FP32): one thread per element of C; a warp reads with a 16 KB stride</div>
+        <div class="arrow">coalesce: <code>threadIdx.x</code> &rarr; column</div>
+        <div class="k"><b>Naive, coalesced</b>: contiguous reads of B and C</div>
+        <div class="arrow">reuse tiles in shared memory [5]</div>
+        <div class="k"><b>tiledMM</b> 16&times;16 (FP32): each element read from DRAM once per block</div>
+        <div class="arrow">switch to Tensor Cores [6]</div>
+        <div class="k tc"><b>WMMA Tensor Core</b> (FP16 in, FP32 acc.): one warp per 16&times;16 tile, fragments read from global memory</div>
+        <div class="arrow">stage in shared memory + warp tiling [4, 5]</div>
+        <div class="k tc new"><b>tiledTensorCoreMM</b>: 128&times;128 block tile, 8 warps &times; (4&times;2 fragments of 16&times;16);
+          <code>cp.async</code> double buffering; padded shared memory (no bank conflicts)</div>
+      </div>
+      <h3>B. Measurement and roofline [7]</h3>
+      <p class="small">Nsight Compute (pipes, warp stalls, cache/DRAM traffic) on 30 shapes: square 256&ndash;8192, rectangular,
+        Llama-3-8B layers; baselines cuBLAS SGEMM and <code>GemmEx</code>.</p>
+      <div class="formula">
+        <div class="eq"><i>P</i> = 2<i>MNK</i> / <i>t</i> &nbsp;&nbsp; <i>I</i> = 2<i>MNK</i> / (<i>bytes</i><sub>rd</sub> + <i>bytes</i><sub>wr</sub>)</div>
+        <p><i>t</i> = <code>gpu__time_duration</code>, bytes = <code>dram__bytes_read/write</code></p>
+        <div class="eq">Roof: <i>P</i> &le; min(<i>P</i><sub>peak</sub>, <i>B</i>&middot;<i>I</i>)</div>
+        <p><i>P</i><sub>FP32</sub> = 2560 cores &times; 2 FLOP &times; 2.13 GHz = <b>10.9 TFLOP/s</b></p>
+        <p><i>P</i><sub>TC</sub> = <i>P</i> &divide; <code>sm__ops_path_tensor_src_fp16_dst_fp32</code>&nbsp;% = <b>21.8 TFLOP/s</b></p>
+        <p><i>B</i> = (bytes / <i>t</i>) &divide; <code>gpu__dram_throughput</code>&nbsp;% = <b>189 GB/s</b></p>
+        <p>Ridge <i>I</i>* = <i>P</i><sub>peak</sub>/<i>B</i> = 58 (FP32), 115 (TC) FLOP/byte: left = memory-bound, right = compute-bound.</p>
+      </div>
+      <h3>C. Simulator study: Accel-Sim 2.0 [1, 2]</h3>
+      <div class="flow">
+        <span class="s"><b>NVBit tracer</b>: SASS + register values</span><span class="a">&rarr;</span>
+        <span class="s"><b>Trace parser</b>: per-architecture opcode tables</span><span class="a">&rarr;</span>
+        <span class="s"><b>GPGPU-Sim</b>: SM, caches, NoC, DRAM cycle by cycle</span><span class="a">&rarr;</span>
+        <span class="s"><b>11,072 counters</b> vs. Nsight Compute</span>
+      </div>
+      <p class="small" style="margin-top:0.07in">Studied the paper and B200 microbenchmarks [3], then checked every Blackwell
+        feature in the released code (<code>v2.0.0</code>, <code>v2.0.1</code>, <code>dev</code>).</p>
+    </section>
+  </div>
+
+  <!-- ===================================================== column 3 (wide) -->
+  <div class="col">
+    <section class="grow">
+      <h2><span class="n">3</span>Results: Bottleneck Analysis, CUDA Cores vs. Tensor Cores</h2>
+      <div class="tiles">
+        <div class="tile tc"><div class="v">125&times;</div><div class="d">tiledTensorCoreMM vs. naive baseline, 2048&times;4096&times;2048 (225.8 &rarr; 1.81 ms)</div></div>
+        <div class="tile tc"><div class="v">21.7&times;</div><div class="d">tiledTensorCoreMM vs. tiledMM, geomean of 23 large shapes (18.2&times; over all 30)</div></div>
+        <div class="tile"><div class="v">87% <span style="font-size:26pt;color:var(--ink2)">vs.</span> 8%</div><div class="d">of peak: tiledTensorCoreMM (Tensor Cores) vs. tiledMM (FP32)</div></div>
+        <div class="tile tc"><div class="v">3.2&times;</div><div class="d">cuBLAS Tensor Cores vs. cuBLAS FP32: the gain from hardware alone</div></div>
+      </div>
+      <div class="row3">
+        <figure><figcaption><b>(a) Kernel ladder</b>, 2048&times;4096&times;2048. Coalescing 4.3&times;, tiling 5.7&times;, WMMA 32&times;, tiled WMMA 125&times;.</figcaption>
+          <img src="figures/fig_throughput.svg" alt="Throughput of the five kernels"></figure>
+        <figure><figcaption><b>(b) Roofline.</b> Only tiledTensorCoreMM reaches its roof (87%); the others are far below.</figcaption>
+          <img src="figures/fig_roofline.svg" alt="Roofline of the RTX 4050"></figure>
+        <figure><figcaption><b>(c) Bottleneck metrics</b>, mean of the 23 shapes &ge; 10 GFLOP.</figcaption>
+          <table class="bn">
+            <tr><th></th><th>tiledMM</th><th>tiledTensor&shy;CoreMM</th></tr>
+            <tr><td>Limiter</td><td>Shared-mem. issue (30/30)</td><td class="tc">Tensor math (25/30)</td></tr>
+            <tr><td>Top stall</td><td>MIO throttle</td><td class="tc">Math-pipe throttle</td></tr>
+            <tr><td>Load/store pipe</td><td>96% busy</td><td class="tc">21% busy</td></tr>
+            <tr><td>Math unit</td><td>FMA 10%</td><td class="tc">Tensor 85%</td></tr>
+            <tr><td>FLOP / instr.</td><td>17</td><td class="tc">703 (42&times; fewer)</td></tr>
+            <tr><td>L2 / DRAM bytes</td><td>10&times; / 12&times; more</td><td class="tc">1&times;</td></tr>
+            <tr><td>Occupancy</td><td>99.7%</td><td class="tc">32%</td></tr>
+          </table>
+          <p class="small" style="font-size:15pt;margin-top:0.05in;color:var(--ink2)">Fewer warps, but each does far more work per instruction.</p>
+        </figure>
+      </div>
+      <figure><figcaption><b>(d) Speed-up of tiledTensorCoreMM over tiledMM on 30 shapes</b> (M&times;N&times;K, k = 1024), shaded by the Nsight Compute limiter of the Tensor Core kernel.
+          Geomean 18.2&times; (2.5&ndash;24.2&times;); cuBLAS gains only 3.2&times; from Tensor Cores.</figcaption>
+        <img src="figures/fig_speedup30.svg" alt="Per-shape speed-up of the Tensor Core kernel over tiledMM"></figure>
+      <div class="row5">
+        <ul class="obs">
+          <li><b>Speed-up = 2&times; hardware &times; 10.6&times; efficiency</b>: the Tensor Core peak is only 2&times; the FP32 peak, but tiledTensorCoreMM runs at 85% of its peak and tiledMM at 8%.</li>
+          <li><b>tiledMM is starved by its own loads:</b> 1.25 shared-memory loads per FMA saturate the load/store pipe in every shape, so it stays flat at about 1 TFLOP/s.</li>
+          <li><b>The Tensor Core kernel removes that limit:</b> one <code>mma_sync</code> replaces 4,096 FMAs, each fragment is reused 2&ndash;4&times; from registers, and 16-byte <code>cp.async</code> copies overlap with math.</li>
+          <li><b>Where it gains less:</b> small shapes give fewer blocks than 20 SMs (2.5&ndash;3.8&times;); the largest push DRAM to 84&ndash;87%.</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===================================================== column 4 -->
+  <div class="col">
+    <section class="grow">
+      <h2><span class="n">3</span>Results: Blackwell in Accel-Sim 2.0</h2>
+      <div class="finding">The Accel-Sim 2.0 code is public (<code>v2.0.0</code> Aug 2026, <code>v2.0.1</code> Oct 2026). It fully models
+        <b>Hopper</b>, but <b>not Blackwell</b>: its trace parser accepts binary versions up to 90, so B200 (<code>sm_100</code>) traces are rejected.</div>
+      <table class="gaps">
+        <tr><th>Blackwell feature</th><th>In released code?</th></tr>
+        <tr><td><code>tcgen05</code> MMA, 2-CTA pair</td><td class="st no">No (paper only)</td></tr>
+        <tr><td>Tensor Memory (TMEM)</td><td class="st no">No</td></tr>
+        <tr><td>FP4 / FP6 / NVFP4 block scaling</td><td class="st no">No</td></tr>
+        <tr><td>Cluster Launch Control</td><td class="st no">No</td></tr>
+        <tr><td>Cluster-aware CTA placement</td><td class="st no">No</td></tr>
+        <tr><td>Dual-die B200 (NV-HBI)</td><td class="st part">Generic chiplet model</td></tr>
+        <tr><td>Decompression Engine</td><td class="st no">No</td></tr>
+        <tr><td>NVLink 5 / NVL72</td><td class="st no">No</td></tr>
+        <tr><td><code>setmaxnreg</code>, dependent launch</td><td class="st no">No-op / no</td></tr>
+        <tr><td>Power model</td><td class="st part">Off for Hopper+</td></tr>
+      </table>
+      <p class="small muted" style="margin-top:0.05in">&#x25D0; partial &nbsp; &#x2717; absent</p>
+      <h3>The three key missing features</h3>
+      <div class="explain">
+        <div><b>Tensor Memory:</b> 256 KB per SM (128 lanes &times; 512 columns) that holds MMA accumulators instead of registers,
+          so the Tensor Core can fill one buffer while warps drain the other.</div>
+        <div><b>Block-scaled FP4/FP6:</b> each block of 16 or 32 values shares a scale applied inside the Tensor Core:
+          about 7.7 PFLOP/s FP4 vs. 1.9 FP16 on B200 [3].</div>
+        <div><b>Cluster Launch Control:</b> a running CTA cancels a not-yet-launched cluster and takes its tile, so persistent
+          GEMMs balance load in hardware.</div>
+        <div><b><code>tcgen05</code> MMA, 2-CTA:</b> one thread issues an asynchronous MMA into TMEM; two SMs can share one
+          256-row tile. Described in the paper, but not in the released code.</div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===================================================== column 5 -->
+  <div class="col">
+    <section>
+      <h2><span class="n">4</span>Next Phase</h2>
+      <ol class="plan">
+        <li><b>Blackwell measurements:</b> run the 30-shape study on the lab's B200 (scripts ready); measure the WMMA vs. <code>tcgen05</code> gap.</li>
+        <li><b>Accel-Sim <code>sm_100</code> port:</b> opcode table, <code>UTC*MMA</code> timing, B200 configuration.</li>
+        <li><b>Add Blackwell features:</b> TMEM (capacity, allocation, bandwidth) and block-scaled FP4/FP6 MMA; stretch goal: cluster placement + CLC.</li>
+        <li><b>Validate</b> against B200 microbenchmarks and CUTLASS <code>sm_100</code> GEMMs.</li>
+        <li><b>Kernel:</b> small-shape tiles, FP8/BF16, accuracy vs. FP64.</li>
+      </ol>
+    </section>
+    <section class="grow">
+      <h2><span class="n">5</span>References</h2>
+      <ol class="refs">
+        <li>J. Pan <i>et al.</i>, &ldquo;Architecting the next generation of asynchronous, distributed GPUs for the AI era&rdquo; (Accel-Sim 2.0), arXiv:2608.22602, 2026.</li>
+        <li>M. Khairy <i>et al.</i>, &ldquo;Accel-Sim: An extensible simulation framework for validated GPU modeling,&rdquo; ISCA 2020.</li>
+        <li>A. Jarmusch, S. Chandrasekaran, &ldquo;Microbenchmarking NVIDIA's Blackwell architecture,&rdquo; IPDPS 2026.</li>
+        <li>S. Boehm, &ldquo;How to optimize a CUDA matmul kernel for cuBLAS-like performance,&rdquo; siboehm.com/articles/22/CUDA-MMM</li>
+        <li>C. Nugteren, &ldquo;Tutorial: OpenCL SGEMM tuning for Kepler,&rdquo; cnugteren.github.io/tutorial/pages/page1.html</li>
+        <li>NVIDIA Technical Blog, &ldquo;Programming Tensor Cores in CUDA 9,&rdquo; developer.nvidia.com/blog/programming-tensor-cores-cuda-9</li>
+        <li>S. Williams, A. Waterman, D. Patterson, &ldquo;Roofline,&rdquo; CACM 52(4), 2009.</li>
+      </ol>
+      <div class="qr">
+        <img src="figures/qr_github.svg" alt="QR code to the GitHub repository">
+        <div><b>Code &amp; data on GitHub</b><br>github.com/Shakan-77/cuda-matrix-multiplication-benchmarks</div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+  // Layout check for the build: marks any column whose content overflows.
+  window.addEventListener("load", () => {
+    const res = [...document.querySelectorAll(".col")].map((c, i) => {
+      const over = [...c.querySelectorAll("section")].reduce((a, x) => a + Math.max(0, x.scrollHeight - x.clientHeight), 0)
+                 + Math.max(0, c.scrollHeight - c.clientHeight);
+      const s = c.querySelector("section.grow") || c.lastElementChild;
+      const last = s.lastElementChild.getBoundingClientRect().bottom;
+      const free = s.getBoundingClientRect().bottom - last;
+      return `col${i + 1}:over=${Math.round(over)}px,free=${Math.round(free)}px`;
+    });
+    document.body.setAttribute("data-layout", res.join(" "));
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+GPU: NVIDIA GeForce RTX 4050 Laptop GPU
+Configurations: 30
+
+Speed-up tiledTensorCoreMM vs tiledMM : geomean 18.23x, min 2.53x, max 24.21x
+Speed-up cuBLAS FP16-TC vs cuBLAS FP32 : geomean 3.16x, min 2.02x, max 3.59x
+  square : TC kernel / tiledMM  16.93x   cuBLAS TC / FP32  3.08x
+  rect   : TC kernel / tiledMM  17.65x   cuBLAS TC / FP32  3.28x
+  llm    : TC kernel / tiledMM  21.20x   cuBLAS TC / FP32  3.13x
+Speed-up tiledTensorCoreMM vs cuBLAS FP32 (best CUDA-core code): geomean 2.60x, min 0.60x, max 3.09x
+Configs >= 10 GFLOP (23): TC kernel / tiledMM geomean 21.72x
+Best TFLOPS  tiledMM 1.07, TC kernel 23.39, cuBLAS FP32 8.88, cuBLAS FP16-TC 26.34
+TC kernel as % of cuBLAS FP16-TC (geomean over configs >= 10 GFLOP): 86.9%
+tiledMM as % of cuBLAS FP32 (geomean over configs >= 10 GFLOP): 13.3%
+Max relative error of TC kernel vs FP32 tiledMM: 3.0e-05
+
+Compute capability 8.9
+Profiler clock 2.13 GHz, 20 SMs -> FP32 peak 10.9 TFLOPS, FP16->FP32 Tensor-Core peak ~21.8 TFLOPS (measured from the Tensor-Core ops counter)
+Best profiled throughput: tiledMM 0.9 TFLOPS = 8% of FP32 peak, tiledTensorCoreMM 19.5 TFLOPS = 90% of Tensor-Core peak
+tiledMM    bottleneck classes: LSU / shared-memory instruction issue: 30
+tiledMM    top stall reasons : mio_throttle: 30
+tensorCore bottleneck classes: Tensor-Core math: 19, Tensor-Core math (DRAM near limit): 6, too few blocks to fill the GPU: 5
+tensorCore top stall reasons : math_pipe_throttle: 30
+
+Averages over configs >= 10 GFLOP:          tiledMM   tensorCore
+  sol_sm_pct                          95.76        42.70
+  sol_mem_pct                         95.76        57.61
+  l1_pct                              95.80        33.47
+  l2_pct                              14.27        33.39
+  dram_pct                            41.77        51.02
+  pipe_lsu_pct                        95.80        21.06
+  pipe_fma_pct                        10.00         5.37
+  pipe_tensor_pct                      0.00        44.12
+  tensor_fp16_fp32_pct                 0.00        85.40
+  ipc                                  1.22         0.64
+  occupancy_pct                       99.70        32.23
+  warp_latency                        39.17        24.07
+  l1_hit_pct                           2.77         3.05
+  l2_hit_pct                          63.23        81.50
+  regs_per_thread                     38.00        94.00
+  warp instructions tiledMM / tensorCore : 42.1x
+  FLOP per warp instruction              : 16.7 vs 703.3
+  L2 bytes tiledMM / tensorCore          : 10.0x
+  DRAM bytes tiledMM / tensorCore        : 12.0x
+  shared loads per FFMA (tiledMM)        : 1.25
