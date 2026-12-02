@@ -36,13 +36,17 @@ M, K, N = 2048, 4096, 2048
 FLOP = 2.0 * M * N * K  # 34.36 GFLOP per GEMM
 FP32_CORES = 2560        # 20 SMs x 128 FP32 lanes (AD107, RTX 4050 Laptop)
 
-# (report file, short label, long label, engine)
+# (report file, short label, long label, engine, kernel-name prefix, instance index)
+# The last entry is the optimised kernel, taken from the 30-shape sweep profile:
+# its 13th tiledTensorCoreMatrixMul launch (index 12) is M=2048, N=2048, K=4096.
 KERNELS = [
-    ("profile_naiveMMwoCoalc", "Naive (uncoal.)", "Naive, uncoalesced", "CUDA core FP32"),
-    ("profile_naiveMM", "Naive (coal.)", "Naive, coalesced", "CUDA core FP32"),
-    ("profile_tiledMM", "Tiled SMEM", "Shared-memory tiled", "CUDA core FP32"),
-    ("profile_tensorCoreMM", "WMMA", "WMMA Tensor Core", "Tensor Core FP16/FP32"),
-    ("profile_tiledTensorCoreMM", "Tiled WMMA", "Tiled WMMA Tensor Core", "Tensor Core FP16/FP32"),
+    ("profile_naiveMMwoCoalc", "Naive (uncoal.)", "Naive, uncoalesced", "CUDA core FP32", None, 0),
+    ("profile_naiveMM", "Naive (coal.)", "Naive, coalesced", "CUDA core FP32", None, 0),
+    ("profile_tiledMM", "Tiled SMEM", "Shared-memory tiled", "CUDA core FP32", None, 0),
+    ("profile_tensorCoreMM", "WMMA", "WMMA Tensor Core", "Tensor Core FP16/FP32", None, 0),
+    ("profile_tiledTensorCoreMM", "Tiled WMMA v1", "Tiled WMMA, first version", "Tensor Core FP16/FP32", None, 0),
+    ("bottleneck_analysis/results/rtx4050/profile_sweep", "tiledTensorCoreMM", "tiledTensorCoreMM (optimised)",
+     "Tensor Core FP16/FP32", "tiledTensorCoreMatrixMul", 12),
 ]
 
 METRICS = {
@@ -70,7 +74,7 @@ UNIT_SCALE = {"byte": 1, "Kbyte": 1e3, "Mbyte": 1e6, "Gbyte": 1e9,
               "ms": 1, "us": 1e-3, "ns": 1e-6, "s": 1e3,
               "hz": 1, "Khz": 1e3, "Mhz": 1e6, "Ghz": 1e9,
               "cycle/second": 1, "cycle/nsecond": 1e9, "cycle/usecond": 1e6}
-STALLS = ["long_scoreboard", "lg_throttle", "mio_throttle", "barrier"]
+STALLS = ["long_scoreboard", "lg_throttle", "mio_throttle", "barrier", "math_pipe_throttle"]
 
 
 def num(s):
@@ -78,12 +82,17 @@ def num(s):
     return float(s) if s not in ("", "n/a") else 0.0
 
 
-def load(report):
+def load(report, kernel=None, index=0):
     path = os.path.join(ROOT, report + ".ncu-rep")
     out = subprocess.run([NCU, "--import", path, "--page", "raw", "--csv"],
                          capture_output=True, text=True, shell=False).stdout
     rows = list(csv.reader(io.StringIO(out.lstrip("\ufeff"))))
-    head, units, vals = rows[0], rows[1], rows[2]
+    head, units = rows[0], rows[1]
+    data = [r for r in rows[2:] if len(r) == len(head)]
+    if kernel:
+        ki = head.index("Kernel Name")
+        data = [r for r in data if r[ki].startswith(kernel)]
+    vals = data[index]
     raw = {h: (u, v) for h, u, v in zip(head, units, vals)}
     d = {}
     for key, metric in METRICS.items():
@@ -102,8 +111,8 @@ def load(report):
 
 
 rows = []
-for rep, short, long_, eng in KERNELS:
-    d = load(rep)
+for rep, short, long_, eng, kern, idx in KERNELS:
+    d = load(rep, kern, idx)
     d.update(report=rep, short=short, long=long_, engine=eng)
     d["gflops"] = FLOP / (d["time_ms"] * 1e-3) / 1e9
     d["dram_total"] = d["dram_rd"] + d["dram_wr"]
@@ -156,6 +165,9 @@ plt.rcParams.update({
     "savefig.bbox": "tight", "savefig.pad_inches": 0.03,
 })
 labels = [d["short"] for d in rows]
+TWO_LINE = {"Naive (uncoal.)": "Naive\n(uncoal.)", "Naive (coal.)": "Naive\n(coal.)", "Tiled SMEM": "Tiled\nSMEM",
+            "Tiled WMMA v1": "Tiled\nWMMA v1", "tiledTensorCoreMM": "tiledTensor-\nCoreMM"}
+labels2 = [TWO_LINE.get(s, s) for s in labels]
 ypos = list(range(len(rows)))[::-1]
 
 
@@ -172,7 +184,7 @@ def save(fig, name):
 
 
 # 1. Kernel time (log) --------------------------------------------------------
-fig, ax = plt.subplots(figsize=(5.6, 2.4))
+fig, ax = plt.subplots(figsize=(5.6, 2.7))
 ax.barh(ypos, [d["time_ms"] for d in rows], height=0.6,
         color=[ENGINE_COLOR[d["engine"]] for d in rows], edgecolor=SURFACE, linewidth=1)
 ax.set_xscale("log")
@@ -181,13 +193,13 @@ ax.grid(axis="y", visible=False)
 ax.set_xlabel("Kernel duration (ms, log scale)  -  lower is better")
 for y, d in zip(ypos, rows):
     ax.text(d["time_ms"] * 1.08, y, f"{d['time_ms']:.2f} ms", va="center", fontsize=8, color=INK)
-ax.set_xlim(3, 600)
+ax.set_xlim(1, 600)
 ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
 engine_legend(ax)
 save(fig, "fig_time")
 
 # 2. Throughput + speedup ----------------------------------------------------
-fig, ax = plt.subplots(figsize=(5.6, 2.4))
+fig, ax = plt.subplots(figsize=(5.6, 2.7))
 ax.barh(ypos, [d["gflops"] for d in rows], height=0.6,
         color=[ENGINE_COLOR[d["engine"]] for d in rows], edgecolor=SURFACE, linewidth=1)
 ax.set_yticks(ypos, labels)
@@ -196,7 +208,7 @@ ax.set_xlabel("Achieved throughput (GFLOP/s)  -  higher is better")
 for y, d in zip(ypos, rows):
     ax.text(d["gflops"] + 60, y, f"{d['gflops']:,.0f}  ({d['speedup']:.1f}x)",
             va="center", fontsize=8, color=INK)
-ax.set_xlim(0, 6200)
+ax.set_xlim(0, 25500)
 engine_legend(ax, loc="upper right")
 save(fig, "fig_throughput")
 
@@ -208,7 +220,7 @@ ax.bar([i - w / 2 - 0.01 for i in x], [d["sol_sm"] for d in rows], w, color=S1,
        label="Compute (SM) throughput")
 ax.bar([i + w / 2 + 0.01 for i in x], [d["sol_mem"] for d in rows], w, color=S2,
        label="Memory throughput")
-ax.set_xticks(list(x), labels, fontsize=8)
+ax.set_xticks(list(x), labels2, fontsize=7.2)
 ax.set_ylabel("% of peak (Speed of Light)")
 ax.set_ylim(0, 115)
 ax.grid(axis="x", visible=False)
@@ -229,7 +241,7 @@ for j, (k, lab, c) in enumerate(series):
     for i, d in enumerate(rows):
         if d[k] >= 0.5:
             ax.text(i + off, d[k] + 1.5, f"{d[k]:.0f}", ha="center", fontsize=6.5, color=INK2)
-ax.set_xticks(list(x), labels, fontsize=8)
+ax.set_xticks(list(x), labels2, fontsize=7.2)
 ax.set_ylabel("Pipe utilisation (% of peak, active)")
 ax.set_ylim(0, 112)
 ax.grid(axis="x", visible=False)
@@ -237,9 +249,10 @@ ax.legend(loc="upper center", ncol=3, fontsize=8, bbox_to_anchor=(0.5, 1.13))
 save(fig, "fig_pipes")
 
 # 5. Warp-stall breakdown -----------------------------------------------------
-fig, ax = plt.subplots(figsize=(5.6, 2.5))
-cols = [S1, S2, S3, S4, "#b9b8b2"]
-names = ["Long scoreboard (global mem.)", "LG throttle", "MIO throttle", "Barrier", "Other"]
+fig, ax = plt.subplots(figsize=(5.6, 2.8))
+cols = [S1, S2, S3, S4, S5, "#b9b8b2"]
+names = ["Long scoreboard (global mem.)", "LG throttle", "MIO throttle", "Barrier",
+         "Math-pipe throttle (unit busy)", "Other"]
 left = [0.0] * len(rows)
 for j, nm in enumerate(names):
     if j < len(STALLS):
@@ -268,7 +281,7 @@ ax.plot(xs, [min(PEAK_TC, PEAK_BW * a) for a in xs], color=S2, lw=2, ls="--",
 for d in rows:
     c = ENGINE_COLOR[d["engine"]]
     ax.scatter(d["ai"], d["gflops"], s=40, color=c, edgecolor=SURFACE, linewidth=1.5, zorder=3)
-    dy = {"Naive (coal.)": 0.72, "Tiled SMEM": 1.2, "Tiled WMMA": 0.72}.get(d["short"], 1.25)
+    dy = {"Naive (coal.)": 0.72, "Tiled SMEM": 1.2, "Tiled WMMA v1": 0.72, "tiledTensorCoreMM": 1.35}.get(d["short"], 1.25)
     ax.annotate(d["short"], (d["ai"], d["gflops"]), xytext=(d["ai"] * 1.12, d["gflops"] * dy),
                 fontsize=7.5, color=INK)
 ax.set_xscale("log")
@@ -284,7 +297,7 @@ ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
 save(fig, "fig_roofline")
 
 # 7. DRAM traffic -------------------------------------------------------------
-fig, ax = plt.subplots(figsize=(5.6, 2.4))
+fig, ax = plt.subplots(figsize=(5.6, 2.7))
 ax.barh(ypos, [d["dram_total"] / 1e6 for d in rows], height=0.6,
         color=[ENGINE_COLOR[d["engine"]] for d in rows], edgecolor=SURFACE, linewidth=1)
 ax.set_xscale("log")

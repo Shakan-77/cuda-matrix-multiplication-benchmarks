@@ -78,8 +78,8 @@
    for Dense Matrix Multiplication on an\\[4pt]
    NVIDIA Ada Lovelace GPU\par}
   \vspace{1.6cm}
-  {\large Benchmarking and Nsight Compute profiling of five GEMM kernels,\\
-   from a naive baseline to WMMA Tensor Core implementations\par}
+  {\large Benchmarking and Nsight Compute profiling of six GEMM kernels,\\
+   from a naive baseline to an optimised Tensor Core kernel\par}
   \vfill
   {\large Submitted by\\[4pt] \textbf{\studentname} \quad (\rollno)\par}
   \vspace{1cm}
@@ -98,25 +98,30 @@ only for specific data types, tile shapes and data-movement patterns. This
 project explores and characterises that promise on a laptop-class
 NVIDIA GeForce RTX~4050 (Ada Lovelace, compute capability~8.9).
 
-Five CUDA kernels compute the same $C = AB$ product with
+Six CUDA kernels compute the same $C = AB$ product with
 $M{=}2048$, $K{=}4096$, $N{=}2048$ (34.4~GFLOP): a naive kernel with and
 without memory coalescing, a shared-memory tiled kernel, a WMMA Tensor Core
-kernel that reads operands directly from global memory, and a tiled WMMA
-kernel that stages operands in shared memory. Every kernel was profiled with
-NVIDIA Nsight Compute using the full metric set.
+kernel that reads operands directly from global memory, a first tiled WMMA
+kernel, and an optimised tiled Tensor Core kernel (\code{tiledTensorCoreMM}).
+Every kernel was profiled with NVIDIA Nsight Compute.
 
 The uncoalesced baseline runs in 225.8~ms (152~GFLOP/s). Coalescing alone
 gives $4.3\times$, shared-memory tiling $5.7\times$, and the simple WMMA
 kernel $32.1\times$ (7.04~ms, 4.88~TFLOP/s) --- a $5.6\times$ gain over the
-best CUDA-core kernel. Yet even that kernel keeps the Tensor pipe busy only
-11\% of the time and reaches 22\% of the FP16/FP32 Tensor Core peak,
-because it is limited by the L1/global-load path. A first tiled WMMA
-kernel is \emph{slower} (9.29~ms): it cuts DRAM traffic in half but suffers
-12-way shared-memory bank conflicts and $4.5\times$ more instructions. The
-profiles show that Tensor Core performance is governed by data movement,
-not arithmetic, and identify specific next steps (padding, register-level
-warp tiling, vectorised and asynchronous copies) toward the remaining
-$4.5\times$ of headroom.
+best CUDA-core kernel. Yet that kernel reaches only 22\% of the FP16/FP32
+Tensor Core peak, because it is limited by the global-load path. A first
+tiled WMMA kernel is even \emph{slower} (9.29~ms), because of 12-way
+shared-memory bank conflicts and $4.5\times$ more instructions. The optimised
+kernel removes these problems with $128{\times}128$ block tiles, warp-level
+register tiling, asynchronous double-buffered copies and padded shared
+memory: it runs in 1.81~ms (19.0~TFLOP/s), \textbf{87\% of the Tensor Core
+peak}, $125\times$ faster than the baseline and $21.8\times$ faster than the
+best CUDA-core kernel. Across 30 matrix shapes, including Llama-3-8B layers,
+it is $18.2\times$ faster than the tiled CUDA-core kernel on average. Only
+$2\times$ of this comes from the higher hardware peak; the rest comes from
+removing the load-instruction bottleneck that limits the CUDA-core kernel.
+Tensor Core performance is therefore governed by data movement, not
+arithmetic.
 
 The project also studies the Accel-Sim~2.0 GPU simulator. Its released source
 code has no support for Blackwell GPUs yet, and the report lists the Blackwell
@@ -155,7 +160,10 @@ This B.Tech project sets out to:
   \item build a ladder of GEMM kernels on CUDA cores, from a naive version to a
         shared-memory tiled version, to establish a fair general-purpose baseline;
   \item implement GEMM on Tensor Cores using the CUDA WMMA API, first in the
-        simplest form and then with shared-memory tiling;
+        simplest form, then with shared-memory tiling, and finally optimised
+        towards the hardware peak;
+  \item measure the CUDA-core and Tensor Core kernels on 30 matrix shapes and
+        against cuBLAS;
   \item profile every kernel with Nsight Compute and explain each performance
         difference in terms of hardware counters (throughput, cache behaviour,
         pipe utilisation, warp stalls);
@@ -165,8 +173,11 @@ This B.Tech project sets out to:
 
 \section{Contributions}
 \begin{itemize}
-  \item Five verified CUDA GEMM implementations sharing one problem size, data
-        initialisation and timing harness (Chapter~\ref{ch:impl}).
+  \item Six verified CUDA GEMM implementations sharing one problem size, data
+        initialisation and timing harness (Chapter~\ref{ch:impl}), ending with a
+        Tensor Core kernel that reaches 87\% of the hardware peak.
+  \item A 30-shape bottleneck study of the tiled CUDA-core and Tensor Core
+        kernels, with cuBLAS baselines (Section~\ref{sec:sweep}).
   \item A complete Nsight Compute characterisation (seven reports) with a
         reproducible metric-extraction and plotting script
         (Chapter~\ref{ch:results}, Appendix~\ref{app:repro}).
@@ -293,7 +304,7 @@ The dense FP16-input/FP32-accumulate Tensor Core peak was derived from the
 profiler's \code{sm\_\_ops\_path\_tensor\_src\_fp16\_dst\_fp32} counter
 (achieved FLOP/s divided by the reported fraction of peak), giving
 $\approx 21.8$~TFLOP/s, i.e.\ $2\times$ the FP32 peak. The effective DRAM
-bandwidth ceiling derived the same way is $\approx 189$~GB/s, matching the
+bandwidth ceiling derived the same way is $\approx 190$~GB/s, matching the
 theoretical 192~GB/s.
 
 \section{Benchmark problem}
@@ -347,27 +358,29 @@ reports with \code{ncu --import <report> --page raw --csv} by the script
 \chapter{Kernel Implementations}
 \label{ch:impl}
 
-Figure~\ref{fig:ladder} summarises the optimisation ladder. All five programs
+Figure~\ref{fig:ladder} summarises the optimisation ladder. All six programs
 share the same host code: allocate and initialise $A$ and $B$, copy them to the
-device, launch one kernel between two CUDA events, copy $C$ back and verify it.
+device, launch the kernel between two CUDA events, copy $C$ back and verify it.
 
 \begin{figure}[H]
 \centering
 \begin{tikzpicture}[
-  node distance=4mm and 5mm,
+  node distance=5mm and 4mm,
   box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize,
-              minimum height=11mm, text width=24mm, fill=#1},
+              minimum height=11mm, text width=30mm, fill=#1},
   box/.default=white,
   arr/.style={-{Stealth[length=2mm]}, thick, black!60}]
-  \node[box=blue!8]   (a) {Naive\\uncoalesced\\(FP32)};
-  \node[box=blue!8, right=of a] (b) {Naive\\coalesced\\(FP32)};
-  \node[box=blue!8, right=of b] (c) {Shared-memory\\tiled $16{\times}16$\\(FP32)};
-  \node[box=orange!12, right=of c] (d) {WMMA\\Tensor Core\\(FP16$\to$FP32)};
-  \node[box=orange!12, right=of d] (e) {Tiled WMMA\\$32{\times}32$ block\\(FP16$\to$FP32)};
+  \node[box=blue!8]   (a) {Naive\\uncoalesced (FP32)};
+  \node[box=blue!8, right=10mm of a] (b) {Naive\\coalesced (FP32)};
+  \node[box=blue!8, right=10mm of b] (c) {Shared-memory\\tiled $16{\times}16$ (FP32)};
+  \node[box=orange!12, below=of a] (d) {WMMA Tensor Core\\(FP16$\to$FP32)};
+  \node[box=orange!12, right=10mm of d] (e) {Tiled WMMA v1\\$32{\times}32$ block};
+  \node[box=orange!25, right=10mm of e] (f) {\textbf{tiledTensorCoreMM}\\$128{\times}128$, warp tiling,\\async copies};
   \draw[arr] (a) -- node[above, font=\scriptsize]{coalesce} (b);
   \draw[arr] (b) -- node[above, font=\scriptsize]{reuse} (c);
-  \draw[arr] (c) -- node[above, font=\scriptsize]{TC} (d);
+  \draw[arr] (c.south) -- ++(0,-2mm) -| node[pos=0.25, above, font=\scriptsize]{Tensor Cores} (d.north);
   \draw[arr] (d) -- node[above, font=\scriptsize]{SMEM} (e);
+  \draw[arr] (e) -- node[above, font=\scriptsize]{optimise} (f);
 \end{tikzpicture}
 \caption{The kernel ladder studied. Blue: CUDA-core FP32 kernels; orange:
 Tensor Core kernels using FP16 inputs and FP32 accumulation.}
@@ -455,8 +468,10 @@ million warp-level \code{mma\_sync} operations. There is no explicit data
 reuse: every warp streams its own strip of $A$ and $B$, and any reuse between
 warps comes from the L1 and L2 caches.
 
-\section{Tiled WMMA Tensor Core kernel (\code{tiledTensorCoreMM.cu})}
-The second Tensor Core kernel adds explicit reuse. Each 128-thread block
+\section{First tiled WMMA kernel (tiled WMMA v1)}
+\label{sec:tiledv1}
+The second Tensor Core kernel was a first attempt at explicit reuse. Its
+source is kept as \code{tiledTensorCoreV1} in \code{benchmark\_tensor.cu}. Each 128-thread block
 (4 warps, arranged $2{\times}2$) computes a $32{\times}32$ tile of $C$. For each
 step of $K$ (\code{BLOCK\_K}~$=16$) the block cooperatively copies a
 $32{\times}16$ tile of $A$ and a $16{\times}32$ tile of $B$ into shared memory,
@@ -486,13 +501,64 @@ halves the global traffic --- but the copy is done with scalar 2-byte accesses,
 integer division/modulo for indexing, and two barriers per single
 \code{mma\_sync}.
 
+\section{Optimised tiled Tensor Core kernel (\code{tiledTensorCoreMM.cu})}
+\label{sec:tiledtc}
+The final kernel keeps the same idea, staging tiles in shared memory, but
+fixes every weakness of the first version (Section~\ref{sec:tiledv1v2}):
+\begin{itemize}
+  \item \textbf{Large block tile.} Each 256-thread block (8 warps) computes a
+        $128{\times}128$ tile of $C$, walking along $K$ in steps of
+        \code{BLOCK\_K}~$=32$.
+  \item \textbf{Warp tiling.} The 8 warps form a $2{\times}4$ grid; each warp
+        owns a $64{\times}32$ tile of $C$, held as $4{\times}2$ accumulator
+        fragments in registers. Per 16-wide step of $K$ a warp loads 4 $A$ and
+        2 $B$ fragments and issues 8 \code{mma\_sync}, so every $A$ fragment is
+        used twice and every $B$ fragment four times.
+  \item \textbf{Asynchronous double buffering.} Tiles are copied global
+        $\to$ shared with \code{\_\_pipeline\_memcpy\_async} (16-byte
+        \code{cp.async}), which does not stall the thread. Two buffers let the
+        next tile load while the current one is multiplied.
+  \item \textbf{Padding.} Every shared-memory row has 8 extra halves
+        (\code{SKEW}), so fragment loads hit different banks.
+\end{itemize}
+The kernel uses 94 registers per thread and 37.9~KB of shared memory per
+block, and requires $M$ and $N$ to be multiples of 128 and $K$ of 32.
+
+\begin{lstlisting}[caption={Main loop of \code{tiledTensorCoreMM} (abridged).},label={lst:tiledtc}]
+__shared__ __align__(128) half sh_a[STAGES][BLOCK_M][BLOCK_K + SKEW];  // 2 x 128 x 40
+__shared__ __align__(128) half sh_b[STAGES][BLOCK_K][BLOCK_N + SKEW];  // 2 x 32 x 136
+loadTilesAsync(&sh_a[0][0][0], &sh_b[0][0][0], a, b, 0, k, n);   // tile 0
+__pipeline_commit();
+for (int t = 0; t < numTiles; t++) {
+    int cur = t % STAGES;
+    __pipeline_wait_prior(0);          // tile t has arrived
+    __syncthreads();
+    if (t + 1 < numTiles)              // start copying tile t+1 into the other buffer
+        loadTilesAsync(&sh_a[(t+1)%STAGES][0][0], &sh_b[(t+1)%STAGES][0][0],
+                       a, b, (t + 1) * BLOCK_K, k, n);
+    __pipeline_commit();
+    for (int kk = 0; kk < BLOCK_K; kk += WMMA_K) {
+        for (int i = 0; i < FRAGS_M; i++)      // 4 A fragments
+            wmma::load_matrix_sync(a_frag[i], &sh_a[cur][warpM*64 + i*16][kk], BLOCK_K + SKEW);
+        for (int j = 0; j < FRAGS_N; j++)      // 2 B fragments
+            wmma::load_matrix_sync(b_frag[j], &sh_b[cur][kk][warpN*32 + j*16], BLOCK_N + SKEW);
+        for (int i = 0; i < FRAGS_M; i++)      // 8 MMAs per step
+            for (int j = 0; j < FRAGS_N; j++)
+                wmma::mma_sync(c_frag[i][j], a_frag[i], b_frag[j], c_frag[i][j]);
+    }
+}
+\end{lstlisting}
+
 % =====================================================================
 \chapter{Results}
 \label{ch:results}
 
 \section{Overall performance}
 Table~\ref{tab:summary} and Figures~\ref{fig:time}--\ref{fig:throughput} give
-the headline numbers. All five kernels passed verification.
+the headline numbers. All six kernels passed verification. The first five
+were profiled from their own programs; \code{tiledTensorCoreMM} was profiled
+in the 30-shape sweep (Section~\ref{sec:sweep}) at the same $M$, $N$, $K$, with
+the same Nsight Compute clock control.
 
 \begin{table}[H]
 \centering
@@ -511,7 +577,8 @@ Naive, uncoalesced & CUDA core & $16384 \times 256$ & 225.84 &   152 &  1.00 &  
 Naive, coalesced   & CUDA core & $16384 \times 256$ &  53.09 &   647 &  4.25 &  5.9 \\
 Shared-mem.\ tiled & CUDA core & $16384 \times 256$ &  39.44 &   871 &  5.73 &  8.0 \\
 WMMA               & Tensor Core & $512 \times 1024$ &  7.04 & 4\,881 & 32.08 & 22.4 \\
-Tiled WMMA         & Tensor Core & $4096 \times 128$ &  9.29 & 3\,698 & 24.30 & 17.0 \\
+Tiled WMMA v1      & Tensor Core & $4096 \times 128$ &  9.29 & 3\,698 & 24.30 & 17.0 \\
+\textbf{tiledTensorCoreMM} & Tensor Core & $256 \times 256$ & \textbf{1.81} & \textbf{19\,004} & \textbf{124.9} & \textbf{87.1} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -538,8 +605,11 @@ The key comparisons are:
   \item \textbf{Tensor Cores vs.\ best CUDA-core kernel:} $5.6\times$
         (39.4~ms $\to$ 7.04~ms), even though the theoretical peak ratio between
         the two units is only $2\times$.
-  \item \textbf{Tiled WMMA vs.\ WMMA:} $0.76\times$ --- the ``optimised''
+  \item \textbf{Tiled WMMA v1 vs.\ WMMA:} $0.76\times$ --- the first tiled
         Tensor Core kernel is 32\% slower.
+  \item \textbf{tiledTensorCoreMM vs.\ WMMA:} $3.9\times$ (7.04~ms $\to$ 1.81~ms),
+        and $21.8\times$ faster than the best CUDA-core kernel, at 87\% of the
+        Tensor Core peak.
 \end{itemize}
 
 \section{Detailed profiler metrics}
@@ -548,46 +618,59 @@ for each kernel.
 
 \begin{table}[H]
 \centering
-\caption{Selected Nsight Compute metrics (\code{--set full}).}
+\caption{Selected Nsight Compute metrics. The first five columns use
+\code{--set full}; \code{tiledTensorCoreMM} (last column) was profiled in the
+30-shape sweep with the speed-of-light, compute, memory, occupancy, warp-state
+and launch sections.}
 \label{tab:metrics}
-\small
-\begin{tabular}{@{}lrrrrr@{}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrr@{}}
 \toprule
 \textbf{Metric} & \textbf{Naive unc.} & \textbf{Naive coal.} & \textbf{Tiled} &
-\textbf{WMMA} & \textbf{Tiled WMMA} \\
+\textbf{WMMA} & \textbf{Tiled WMMA v1} & \textbf{tiledTensorCoreMM} \\
 \midrule
-Compute (SM) throughput (\%)     &  23.3 &  97.7 &  95.9 &  36.5 &  52.0 \\
-Memory throughput (\%)           &  98.9 &  97.7 &  95.9 &  98.1 &  49.9 \\
-DRAM throughput (\%)             &  11.0 &  44.3 &  57.4 &   6.9 &   2.7 \\
-DRAM traffic (MB)                & 4\,572 & 4\,392 & 4\,342 &  93 &  48 \\
-DRAM bandwidth (GB/s)            &  20.2 &  82.7 & 110.1 &  13.2 &   5.2 \\
-L1 hit rate (\%)                 &  86.7 &  87.5 &   0.1 &  74.2 &  29.1 \\
-L2 hit rate (\%)                 &  89.0 &  51.2 &  49.8 &  96.4 &  99.7 \\
+Compute (SM) throughput (\%)     &  23.3 &  97.7 &  95.9 &  36.5 &  52.0 & 43.6 \\
+Memory throughput (\%)           &  98.9 &  97.7 &  95.9 &  98.1 &  49.9 & 32.9 \\
+DRAM throughput (\%)             &  11.0 &  44.3 &  57.4 &   6.9 &   2.7 & 13.8 \\
+DRAM traffic (MB)                & 4\,572 & 4\,392 & 4\,342 &  93 &  48 & 48 \\
+DRAM bandwidth (GB/s)            &  20.2 &  82.7 & 110.1 &  13.2 &   5.2 & 26.4 \\
+L1 hit rate (\%)                 &  86.7 &  87.5 &   0.1 &  74.2 &  29.1 & 1.7 \\
+L2 hit rate (\%)                 &  89.0 &  51.2 &  49.8 &  96.4 &  99.7 & 95.8 \\
 \midrule
-Registers / thread               &    40 &    40 &    38 &    34 &    27 \\
-Theoretical occupancy (\%)       &   100 &   100 &   100 &  66.7 &   100 \\
-Achieved occupancy (\%)          &  92.0 &  99.7 &  99.7 &  66.8 &  99.4 \\
+Registers / thread               &    40 &    40 &    38 &    34 &    27 & 94 \\
+Theoretical occupancy (\%)       &   100 &   100 &   100 &  66.7 &   100 & 33.3 \\
+Achieved occupancy (\%)          &  92.0 &  99.7 &  99.7 &  66.8 &  99.4 & 32.2 \\
 \midrule
-Executed instructions ($10^6$)   & 2\,489 & 2\,489 & 2\,052 & 185 & 823 \\
-IPC (per SM, active)             &  0.27 &  1.14 &  1.22 &  0.63 &  2.10 \\
-Warp cycles / issued instr.      & 162.4 &  42.2 &  39.2 &  51.0 &  22.7 \\
+Executed instructions ($10^6$)   & 2\,489 & 2\,489 & 2\,052 & 185 & 823 & 48.5 \\
+IPC (per SM, active)             &  0.27 &  1.14 &  1.22 &  0.63 &  2.10 & 0.64 \\
+Warp cycles / issued instr.      & 162.4 &  42.2 &  39.2 &  51.0 &  22.7 & 24.1 \\
 \midrule
-LSU pipe (\%)                    &  23.5 &  98.2 &  96.0 &  37.0 &  40.8 \\
-FMA pipe (\%)                    &   3.0 &  12.7 &  10.0 &   2.9 &  22.5 \\
-Tensor (HMMA) pipe (\%)          &     0 &     0 &     0 &  11.4 &   8.6 \\
-Shared-mem.\ load bank conflicts & 0 & 0 & 0 & 0 & 67.1\,M \\
+LSU pipe (\%)                    &  23.5 &  98.2 &  96.0 &  37.0 &  40.8 & 21.0 \\
+FMA pipe (\%)                    &   3.0 &  12.7 &  10.0 &   2.9 &  22.5 & 5.4 \\
+Tensor (HMMA) pipe (\%)          &     0 &     0 &     0 &  11.4 &   8.6 & 44.4 \\
+Tensor FP16$\to$FP32 ops (\% of peak) & 0 & 0 & 0 & 22.4 & 17.0 & \textbf{87.3} \\
+Shared-mem.\ load bank conflicts & 0 & 0 & 0 & 0 & 67.1\,M & 0.02\,M \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{table}
 
 \section{Speed of Light and pipe utilisation}
-Figure~\ref{fig:sol} shows that four of the five kernels saturate some part of
-the memory system ($\geq$96\% memory SOL); only the tiled WMMA kernel is below
+Figure~\ref{fig:sol} shows that the first four kernels saturate some part of
+the memory system ($\geq$96\% memory SOL); the tiled WMMA v1 kernel is below
 60\% on both axes, which Nsight Compute flags as a latency problem.
+\code{tiledTensorCoreMM} is also low on both general SOL axes, because its work
+is done by the Tensor Cores, which these two percentages do not cover.
 Figure~\ref{fig:pipes} shows which pipe is busy: the coalesced naive and
 tiled FP32 kernels are pinned at 96--98\% LSU utilisation while their FMA pipe
-stays near 10--13\%. In both Tensor Core kernels the Tensor pipe is active only
-9--11\% of the time.
+stays near 10--13\%. In the WMMA and tiled WMMA v1 kernels the Tensor pipe is
+active only 9--11\% of the time; in \code{tiledTensorCoreMM} it rises to 44\%,
+and the LSU pipe falls to 21\%.
+
+Two Tensor Core counters are reported. The HMMA pipe counter (44\%) and the
+FP16$\to$FP32 Tensor-op counter (87\%) differ by a constant factor of two for
+all three Tensor Core kernels, and the op counter agrees with the measured
+throughput (19.0 of 21.8~TFLOP/s $=$ 87\%). This report therefore uses the op
+counter as ``\% of Tensor Core peak''.
 
 \begin{figure}[H]
 \centering
@@ -607,6 +690,10 @@ stays near 10--13\%. In both Tensor Core kernels the Tensor pipe is active only
 Figure~\ref{fig:stalls} decomposes the average number of cycles between two
 consecutive instructions of a warp. Lower is better: with 12 warps per scheduler,
 a value above $\approx$12 means the scheduler regularly finds no warp ready.
+For \code{tiledTensorCoreMM} the dominant reason is \emph{math-pipe throttle}
+(14.1 of 24.1 cycles): warps wait because the Tensor Core is busy, which is the
+expected limiter of a compute-bound kernel. Waits on global memory fall to
+0.4 cycles.
 
 \begin{figure}[H]
 \centering
@@ -618,7 +705,7 @@ a value above $\approx$12 means the scheduler regularly finds no warp ready.
 \section{Memory traffic and roofline}
 Figure~\ref{fig:dram} shows that all FP32 kernels move about 4.3--4.6~GB from
 DRAM --- 65 to 68 times the 67~MB footprint of the FP32 $A$ and $B$ --- whereas the
-Tensor Core kernels move 93~MB and 48~MB, close to the compulsory
+Tensor Core kernels move 93~MB (WMMA) and 48~MB (both tiled versions), close to the compulsory
 $\approx$50~MB (33.5~MB of FP16 $A$ and $B$ read, 16.8~MB of FP32 $C$ written). Figure~\ref{fig:roofline}
 places every kernel on the roofline of Eq.~\eqref{eq:roofline}.
 
@@ -635,8 +722,71 @@ places every kernel on the roofline of Eq.~\eqref{eq:roofline}.
 \caption{Roofline of the RTX 4050 Laptop GPU with DRAM arithmetic intensity
 of each kernel. The FP32 kernels sit at $\approx$8 FLOP/byte, below the
 bandwidth roof; the Tensor Core kernels sit far to the right of the ridge
-point yet well below the Tensor Core roof.}
+point. Only \code{tiledTensorCoreMM} (720 FLOP/byte) approaches the Tensor Core
+roof, at 87\%.}
 \label{fig:roofline}
+\end{figure}
+
+\section{Thirty matrix shapes}
+\label{sec:sweep}
+To check that these results are not specific to one matrix size,
+\code{tiledMM} and \code{tiledTensorCoreMM} were compared on 30 shapes
+(\code{bottleneck\_analysis/}):
+\begin{itemize}
+  \item \textbf{12 square} shapes, from $256^3$ to $8192^3$;
+  \item \textbf{10 rectangular} shapes: tall, wide, deep-$K$ and shallow-$K$;
+  \item \textbf{8 Llama-3-8B layers} (hidden size 4096, FFN size 14336) with 128,
+        512 and 2048 tokens.
+\end{itemize}
+Each kernel was timed over repeated, warmed-up launches, the inputs were random
+values representable in FP16, and the Tensor Core result was checked against the
+FP32 one (maximum relative error $3\times10^{-5}$). cuBLAS SGEMM (FP32, CUDA
+cores) and \code{cublasGemmEx} (FP16 inputs, FP32 accumulation, Tensor Cores)
+were timed as library baselines. Both kernels were also profiled with Nsight
+Compute on every shape. Table~\ref{tab:sweep} summarises the results, and
+Figures~\ref{fig:sweepspeed} and~\ref{fig:sweeptflops} show each shape.
+
+\begin{table}[H]
+\centering
+\caption{30-shape summary (geometric means; ``large'' = the 23 shapes of at least 10~GFLOP).
+Timed throughputs use the GPU's boost clock, which can be higher than the 2.13~GHz
+profiler clock at which the peaks in this report are quoted.}
+\label{tab:sweep}
+\small
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Quantity} & \textbf{Value} \\
+\midrule
+\code{tiledTensorCoreMM} / \code{tiledMM}, all 30 shapes & $18.2\times$ (2.5--$24.2\times$) \\
+\code{tiledTensorCoreMM} / \code{tiledMM}, large shapes  & $21.7\times$ \\
+cuBLAS Tensor Cores / cuBLAS FP32 (hardware-only gain)   & $3.2\times$ (2.0--$3.6\times$) \\
+\code{tiledTensorCoreMM} as \% of cuBLAS Tensor Cores, large shapes & 86.9\% \\
+\code{tiledMM} as \% of cuBLAS FP32, large shapes        & 13.3\% \\
+Best throughput: \code{tiledMM} / \code{tiledTensorCoreMM} & 1.07 / 23.4~TFLOP/s \\
+\midrule
+Limiter of \code{tiledMM} (Nsight Compute)          & shared-memory instruction issue, 30/30 \\
+Limiter of \code{tiledTensorCoreMM}                  & Tensor Core math 25/30, too few blocks 5/30 \\
+Warp instructions, \code{tiledMM} / \code{tiledTensorCoreMM} & $42.1\times$ \\
+FLOP per warp instruction                            & 16.7 vs.\ 703 \\
+L2 / DRAM bytes, \code{tiledMM} / \code{tiledTensorCoreMM} & $10.0\times$ / $12.0\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_sweep_speedup}
+\caption{Speed-up of \code{tiledTensorCoreMM} over \code{tiledMM} on each of the 30
+shapes (bars), and of cuBLAS Tensor Cores over cuBLAS FP32 (dots).}
+\label{fig:sweepspeed}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_sweep_tflops}
+\caption{Throughput against problem size for the two kernels and the two cuBLAS
+baselines. \code{tiledMM} stays near 1~TFLOP/s on every shape.}
+\label{fig:sweeptflops}
 \end{figure}
 
 % =====================================================================
@@ -741,15 +891,65 @@ The lesson is that shared memory is not automatically faster than a well-hit
 L1 cache: it must be used with conflict-free layouts, wide copies and enough
 computation per staged tile.
 
+\section{How the optimised kernel removes these bottlenecks}
+\label{sec:tiledv1v2}
+\code{tiledTensorCoreMM} (Section~\ref{sec:tiledtc}) addresses each of the four
+problems above, and the profile confirms each fix:
+\begin{enumerate}
+  \item \textbf{Bank conflicts.} Padding every shared-memory row by 8 halves
+        removes them: 24\,738 conflicts in 16.2~million shared-memory wavefronts
+        (0.15\%), against 67.1~million in the first version.
+  \item \textbf{Instruction overhead.} 16-byte asynchronous copies replace scalar
+        2-byte copies, and the warp tiling replaces most fragment loads by register
+        reuse. The kernel executes 48.5~million warp instructions, $17\times$ fewer
+        than the first version and $3.8\times$ fewer than the simple WMMA kernel,
+        i.e.\ about 700 FLOP per instruction.
+  \item \textbf{Work per barrier.} Each warp now issues 16 \code{mma\_sync}
+        (2 steps of 8) between barriers, and the next tile is copied in the
+        background while they run, so loading and computation overlap. Waits on
+        global memory (long scoreboard) fall from 44.6 cycles per instruction in
+        the WMMA kernel to 0.4.
+  \item \textbf{Reuse.} With a $128{\times}128$ block tile, each element of $A$
+        and $B$ brought into shared memory serves 128 outputs, and each fragment
+        loaded into registers is used 2--4 times. Shared-load instructions fall
+        $213\times$ compared with \code{tiledMM}.
+\end{enumerate}
+The result is that the kernel's limiter becomes the Tensor Core itself: the top
+stall is math-pipe throttle and the FP16$\to$FP32 Tensor-op counter reaches
+87\% of peak. Achieved occupancy is only 32\% (94 registers per thread), but
+this is not a problem: each warp does far more work per instruction, so fewer
+warps are needed to keep the Tensor Core busy.
+
+\section{Where the Tensor Core speed-up comes from}
+Across the 30 shapes, \code{tiledTensorCoreMM} is $21.7\times$ faster than
+\code{tiledMM} on large shapes. This splits into two factors:
+\begin{equation}
+  21.7 \;\approx\; \underbrace{2.0}_{\text{peak ratio, } 21.8/10.9}
+          \;\times\; \underbrace{10.6}_{\text{efficiency, } 87\%\,/\,8\%}.
+\end{equation}
+Only $2\times$ is the faster hardware. The rest comes from efficiency:
+\code{tiledMM} is limited by shared-memory load instructions on every shape
+(1.25 shared loads per FMA, load/store pipe at 96\%, flat at about
+1~TFLOP/s even when DRAM traffic grows), whereas the Tensor Core kernel issues
+$42\times$ fewer instructions and moves 10--12$\times$ fewer bytes through L2
+and DRAM. The fair hardware-only comparison, between two equally optimised
+libraries, is cuBLAS: $3.2\times$.
+
+The Tensor Core kernel gains less in two situations. Shapes that produce fewer
+$128{\times}128$ tiles than the GPU can hold (for example $256^3$ with 4 blocks
+for 20 SMs) leave SMs idle and gain only 2.5--3.8$\times$. The largest shapes
+push DRAM to 84--87\% of its bandwidth, which costs about 8\% of throughput.
+
 \section{Summary of observed Tensor Core characteristics}
 \begin{itemize}
   \item \textbf{Throughput advantage.} Even an unoptimised WMMA kernel beats the
-        best simple FP32 kernel by $5.6\times$; the advantage comes as much from
-        fewer instructions and half-width operands as from higher peak FLOP/s.
-  \item \textbf{Data supply is the bottleneck.} Neither Tensor Core kernel keeps the
-        Tensor pipe busy more than 11\% of the time. Feeding $16{\times}16$ fragments
-        fast enough requires coalesced, vectorised, latency-hidden movement through
-        L2 $\to$ shared memory $\to$ registers.
+        best simple FP32 kernel by $5.6\times$, and an optimised one by
+        $21.8\times$; the advantage comes mostly from fewer instructions and
+        half-width operands, and only $2\times$ from higher peak FLOP/s.
+  \item \textbf{Data supply is the bottleneck.} The simple and first tiled
+        Tensor Core kernels keep the Tensor Cores at 17--22\% of peak. Reaching 87\%
+        required coalesced, vectorised, latency-hidden movement through
+        L2 $\to$ shared memory $\to$ registers, and reuse in registers.
   \item \textbf{Programming constraints.} Fixed fragment shapes
         ($16{\times}16{\times}16$ for FP16), dimensions that must be multiples of 16,
         alignment requirements for \code{load\_matrix\_sync}, warp-level
@@ -757,8 +957,9 @@ computation per staged tile.
   \item \textbf{Precision trade-off.} Inputs must be FP16 (or another reduced format),
         with an 11-bit significand; FP32 accumulation limits but does not remove
         rounding error (see Chapter~\ref{ch:limits}).
-  \item \textbf{Remaining headroom.} At 4.9 of 21.8 TFLOP/s, about $4.5\times$
-        remains available on this GPU for FP16 alone, and more with FP8/INT8.
+  \item \textbf{Remaining headroom.} \code{tiledTensorCoreMM} reaches 87\% of the
+        FP16 Tensor Core peak and 87\% of cuBLAS on large shapes, so little remains for
+        FP16 on this GPU; lower precisions (FP8, INT8) offer more.
 \end{itemize}
 
 % =====================================================================
@@ -884,63 +1085,57 @@ against microbenchmarks on the B200 GPU available in our lab
 \label{ch:limits}
 
 \begin{itemize}
-  \item \textbf{Single problem size and device.} All results are for one GEMM shape on
-        one laptop GPU, whose clocks depend on power and thermal limits. Scaling
-        behaviour with matrix size is not yet measured.
-  \item \textbf{Timing.} The programs time a single cold launch with CUDA events;
-        the report therefore uses Nsight Compute durations. Repeated, warmed-up
-        timing with statistics should be added.
-  \item \textbf{Accuracy is not tested.} With inputs 1.0 and 2.0 every product and
-        partial sum is exactly representable, so verification passes trivially and
-        says nothing about FP16 rounding error. Random inputs compared against an
-        FP64 reference are needed to quantify the precision cost of Tensor Cores.
-  \item \textbf{Profiled binaries vs.\ current source.} The executables were
-        profiled at different times from the source as it now stands:
+  \item \textbf{One device.} All results are for one laptop GPU, whose clocks depend
+        on power and thermal limits. The 30-shape study covers many matrix sizes,
+        but not other GPU generations.
+  \item \textbf{Timing.} The single-size programs time their kernel with CUDA events,
+        but the report uses Nsight Compute durations for them, which replay the
+        kernel under controlled clocks. The 30-shape study uses warmed-up, repeated
+        timing at the boost clock, so its throughputs can be slightly higher than
+        the profiled ones.
+  \item \textbf{Accuracy.} In the single-size programs, inputs 1.0 and 2.0 make
+        every partial sum exactly representable, so their verification says nothing
+        about FP16 rounding. The 30-shape study uses random FP16-representable
+        inputs and agrees with FP32 to a relative error of $3\times10^{-5}$, but the
+        error of rounding real FP32 data to FP16 is not yet measured against an
+        FP64 reference.
+  \item \textbf{Profiled binaries vs.\ current source.}
         \begin{itemize}
           \item \code{profile\_tensorCoreMM} was recorded with $32{\times}32$-thread
                 blocks on a $128{\times}4$ grid, and \code{bottleneck\_tensorCoreMM}
                 with $64{\times}4$ blocks; the current \code{tensorCoreMM.cu}
                 launches $32{\times}4$ blocks. The kernel body is the same, and the
                 two profiles give the same duration.
-          \item The profiled tiled WMMA kernel has \code{const half*} parameters, while
-                the current source does not; the current \code{tiledTensorCoreMM.cu}
-                also contains an unfinished experimental kernel
-                (\code{tiledMatrixMul}) that references an undefined
-                \code{TILE\_WIDTH} and passes \code{float} shared arrays to
-                \code{half} fragments, so the file does not compile as is.
+          \item The tiled WMMA v1 profile was recorded from the original
+                \code{tiledTensorCoreMM.cu}, before it was replaced by the optimised
+                kernel. Its kernel is preserved as \code{tiledTensorCoreV1} in
+                \code{benchmark\_tensor.cu}.
+          \item \code{tiledTensorCoreMM} was profiled from the current source in
+                the 30-shape sweep.
         \end{itemize}
-        The kernels should be re-profiled from the final sources before
-        submission.
-  \item \textbf{No vendor baseline.} cuBLAS (with and without Tensor Cores) has not yet been
-        measured, so the ``fraction of achievable'' performance is estimated
-        against theoretical peaks only.
+  \item \textbf{Simple CUDA-core baseline.} \code{tiledMM} is a textbook kernel without
+        register tiling. Against cuBLAS FP32 (the best CUDA-core code), the Tensor
+        Core gain is $3.2\times$ rather than $21.7\times$.
 \end{itemize}
 
 % =====================================================================
 \chapter{Future Work}
 \label{ch:future}
 
+The first phase achieved the kernel optimisations planned earlier (padding,
+warp-level register tiling, \code{cp.async} double buffering), a 30-shape sweep
+and cuBLAS baselines. The next phase is:
 \begin{enumerate}
-  \item \textbf{Fix the tiled WMMA kernel.} Pad shared arrays (e.g.\
-        \code{sh\_a[32][16+8]}) to remove bank conflicts, copy with 128-bit
-        (\code{int4}) loads, and remove the division/modulo indexing.
-  \item \textbf{Warp-level register tiling.} Larger block tiles ($64{\times}64$ or
-        $128{\times}128$) with each warp computing $2{\times}2$ or $4{\times}2$
-        accumulator fragments, so each loaded fragment feeds several
-        \code{mma\_sync} calls.
-  \item \textbf{Latency hiding.} Double buffering with \code{cp.async}
-        (asynchronous global$\to$shared copies, available since Ampere) so that the
-        next tile loads while the current one is multiplied.
+  \item \textbf{Small shapes.} Smaller block tiles or split-$K$ for matrices that
+        produce fewer tiles than the GPU has SMs, where the kernel gains only
+        2.5--3.8$\times$.
   \item \textbf{Lower-level access.} Use PTX \code{mma.sync} and \code{ldmatrix}
-        to control fragment layouts directly, as CUTLASS does.
+        directly, and more pipeline stages, as CUTLASS does, to close the last
+        13\% to the peak.
   \item \textbf{Register tiling for the FP32 baseline}, so that the CUDA-core vs.\ Tensor
-        Core comparison is made between equally optimised kernels.
-  \item \textbf{Baselines.} Compare with cuBLAS \code{cublasGemmEx} (FP32, TF32,
-        FP16 Tensor Core) and CUTLASS.
+        Core comparison is also made between equally optimised hand-written kernels.
   \item \textbf{Precision study.} Benchmark FP16, BF16, TF32, INT8 and FP8 on Tensor
         Cores and measure error against an FP64 reference with random inputs.
-  \item \textbf{Parameter sweeps.} Matrix size (including non-multiples of 16), aspect
-        ratio, and tile size; plot performance against arithmetic intensity.
   \item \textbf{Energy efficiency.} Measure power with NVML / Nsight Systems and
         report GFLOP/s per watt for CUDA cores vs.\ Tensor Cores.
   \item \textbf{Blackwell measurements.} Repeat the CUDA-core vs.\ Tensor Core
@@ -958,23 +1153,32 @@ against microbenchmarks on the B200 GPU available in our lab
 \chapter{Conclusion}
 \label{ch:conclusion}
 
-This project built and profiled five GEMM kernels on an Ada Lovelace laptop
+This project built and profiled six GEMM kernels on an Ada Lovelace laptop
 GPU. On CUDA cores, memory coalescing gave a $4.25\times$ speed-up and
 shared-memory tiling a further $1.35\times$, reaching 871~GFLOP/s (8\% of FP32
 peak); Nsight Compute shows both kernels limited by load/store instruction
 issue rather than DRAM bandwidth. A straightforward WMMA Tensor Core kernel ran
 in 7.04~ms at 4.88~TFLOP/s --- $32\times$ faster than the baseline and $5.6\times$
 faster than the best CUDA-core kernel --- because one warp-level instruction
-replaces thousands of scalar FMAs and their loads. Even so it used the Tensor
-pipe only 11\% of the time, being bound by the L1/global-load path, and a first
+replaces thousands of scalar FMAs and their loads. Even so it reached only 22\%
+of the Tensor Core peak, being bound by the global-load path, and a first
 shared-memory tiled version was slower because of 12-way bank conflicts and copy
 overhead.
 
+The optimised kernel, \code{tiledTensorCoreMM}, fixes these problems with
+$128{\times}128$ block tiles, warp-level register tiling, asynchronous
+double-buffered copies and padded shared memory. It runs in 1.81~ms at
+19.0~TFLOP/s, 87\% of the Tensor Core peak and $125\times$ faster than the
+baseline, and its limiter becomes the Tensor Core itself. Across 30 matrix
+shapes it is $18.2\times$ faster than \code{tiledMM} on average ($21.7\times$ on
+large shapes), of which only $2\times$ is the higher hardware peak.
+
 The central finding is that Tensor Cores move the bottleneck of GEMM from
-arithmetic to data movement. Their potential (21.8~TFLOP/s for FP16 on this
-device) is reachable only with a memory pipeline designed around them:
-conflict-free shared-memory layouts, wide asynchronous copies, and warp-level
-register tiling. These are the focus of the next phase of this work.
+arithmetic to data movement: their potential is reachable only with a memory
+pipeline designed around them. This is also the direction of NVIDIA's newest
+Tensor Cores (Chapter~\ref{ch:blackwell}): Blackwell's Tensor Memory, single-thread
+asynchronous MMA, 2-SM tiles and block-scaled FP4 all aim to feed the Tensor
+Cores better. Modelling them in Accel-Sim is the focus of the next phase of this work.
 
 % =====================================================================
 \begin{thebibliography}{99}
@@ -1104,7 +1308,9 @@ used.
 \code{bottleneck\_tiledMM}        & \code{tiledMatrixMul}           & $(128,128)\times(16,16)$ \\
 \code{profile\_tensorCoreMM}      & \code{tensorCoreMatrixMul}      & $(128,4)\times(32,32)$ \\
 \code{bottleneck\_tensorCoreMM}   & \code{tensorCoreMatrixMul}      & $(128,32)\times(64,4)$ \\
-\code{profile\_tiledTensorCoreMM} & \code{tiledTensorCoreMatrixMul} & $(64,64)\times(32,4)$ \\
+\code{profile\_tiledTensorCoreMM} & \code{tiledTensorCoreMatrixMul} (v1) & $(64,64)\times(32,4)$ \\
+\code{bottleneck\_analysis/results/rtx4050/profile\_sweep} & \code{tiledMatrixMul}, \code{tiledTensorCoreMatrixMul} & 30 shapes each \\
+\code{profile\_tensorCompare} & WMMA, v1, optimised and cuBLAS kernels & single size \\
 \bottomrule
 \end{tabular}
 \end{table}
